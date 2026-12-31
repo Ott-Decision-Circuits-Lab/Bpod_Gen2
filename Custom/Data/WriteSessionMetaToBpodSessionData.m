@@ -16,6 +16,19 @@ catch
     return
 end
 
+%% protocol-specific review of the session (optional)
+% A protocol folder can have a PostSessionReview.m that lets the user inspect the session. It writes
+% BpodSystem.Data.Custom.SessionMeta.PokeReview and, with a decision, BehaviouralValidation and BehaviouralRemarks.
+% Protocols without that file are not affected. Nothing here may stop the saving of the session.
+HasReview = isfile('PostSessionReview.m');
+try
+    if HasReview
+        PostSessionReview();
+    end
+catch ReviewError
+    disp(['Warning: Session review failed: ' ReviewError.message])
+end
+
 %% guideline
 try
     Guideline = ['You have closed a session and are invited to insert the ', ...
@@ -51,15 +64,33 @@ try
     DefaultInput = {'t', '', '-1', '', '', 'Torben Ott'};
     opts.Interpreter = 'tex';
     
-    Answer = inputdlg(BehaviouralQuestions, BoxTitle, Dims, DefaultInput, opts);
-    
-    if isempty(Answer)
-        Answer = DefaultInput;
+    % After a session review: the validation follows from the decision and is not asked again
+    Ask = 1:numel(BehaviouralQuestions);
+    if HasReview
+        DefaultInput{1} = 'f'; % no decision or review failed: not valid unless confirmed
+    end
+    if isfield(BpodSystem.Data.Custom, 'SessionMeta') && isfield(BpodSystem.Data.Custom.SessionMeta, 'PokeReview')
+        Meta = BpodSystem.Data.Custom.SessionMeta;
+        if ~isempty(Meta.PokeReview.Decision)
+            Ask = 2:numel(BehaviouralQuestions);
+            DefaultInput{2} = Meta.BehaviouralRemarks;
+        end
+        if ~isempty(Meta.PokeReview.Reviewer)
+            DefaultInput{6} = Meta.PokeReview.Reviewer;
+        end
     end
     
-    BpodSystem.Data.Custom.SessionMeta.BehaviouralValidation = false;
-    if ismember(cell2mat(Answer(1)), ['t', 'T', 'true', 'True', '1'])
-        BpodSystem.Data.Custom.SessionMeta.BehaviouralValidation = true;
+    Answer = DefaultInput;
+    NewAnswer = inputdlg(BehaviouralQuestions(Ask), BoxTitle, Dims(Ask, :), DefaultInput(Ask), opts);
+    if ~isempty(NewAnswer)
+        Answer(Ask) = NewAnswer;
+    end
+    
+    if ismember(1, Ask)
+        BpodSystem.Data.Custom.SessionMeta.BehaviouralValidation = false;
+        if ismember(cell2mat(Answer(1)), ['t', 'T', 'true', 'True', '1'])
+            BpodSystem.Data.Custom.SessionMeta.BehaviouralValidation = true;
+        end
     end
     
     BpodSystem.Data.Custom.SessionMeta.BehaviouralRemarks = cell2mat(Answer(2));
