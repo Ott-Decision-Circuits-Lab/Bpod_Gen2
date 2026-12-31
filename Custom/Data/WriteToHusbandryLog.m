@@ -11,9 +11,12 @@ global BpodSystem
 global TaskParameters
 
 try
-    conn = ConnectToSQL();
+    if isempty(BpodSystem) || ~isfield(BpodSystem.Data, 'Custom') || BpodSystem.EmulatorMode || isempty(TaskParameters)
+        disp('-> Not an experimental session. No need to save Session data to database .')
+        return
+    end
 catch
-    warning('Connection to ott_lab database is not sucessful. Husbandry data not saved to database!')
+    disp('Error: Logic check. No Session data will be saved.')
     return
 end
 
@@ -26,8 +29,14 @@ end
 try
     Info = BpodSystem.Data.Info;
 catch
-    warning('BpodSystem Info not found. Husbandry data not saved to database!')
-    close(conn)
+    disp('Warning: BpodSystem Info not found. Husbandry data not saved to database!')
+    return
+end
+
+try
+    conn = ConnectToSQL();
+catch
+    disp('Warning: Connection to ott_lab database is not sucessful. Husbandry data not saved to database!')
     return
 end
 
@@ -43,28 +52,49 @@ try
         hubby_info.rat_id = -2;
     end
     
-    hubby_info.cage_number = -1;
+    hubby_info.cage_number = str2num(BpodSystem.Data.Custom.SessionMeta.CageNumber);
+    if isempty(hubby_info.cage_number)
+        hubby_info.cage_numer = -1;
+    end
+    hubby_info.rat_location = string("ZH191");
     hubby_info.license = "G0011/22";
+    hubby_info.score = "O";
     
-    if TaskParameters.GUI.PharmacologyOn
+    if sum(strcmp(fieldnames(TaskParameters.GUI), 'PharmacologyOn')) == 1 && TaskParameters.GUI.PharmacologyOn
         drug_info = BpodSystem.Data.Custom.Pharmacology;
-        ExperimentalTreatment = strcat("Bpod experiment:", BpodSystem.GUIData.ProtocolName, " ", drug_info(1), " ", drug_info(2));
+        ExperimentalTreatment = strcat("Bpod experiment:", BpodSystem.GUIData.ProtocolName, " Pharmacology:", drug_info(1), " ", drug_info(2), " ", drug_info(3));
     else
         ExperimentalTreatment = strcat("Bpod experiment:", BpodSystem.GUIData.ProtocolName);
+    end
+    
+    if ~isempty(TaskParameters) && isfield(TaskParameters.GUI, 'Photometry') && TaskParameters.GUI.Photometry
+        ExperimentalTreatment = strcat(ExperimentalTreatment, " & photometry");
     end
 
     if sum(strcmp(fieldnames(TaskParameters.GUI), 'EphysSession')) == 1 && TaskParameters.GUI.EphysSession
         ExperimentalTreatment = strcat(ExperimentalTreatment, " & ephys measurement");
     end
+
+    if ~isempty(TaskParameters) && isfield(TaskParameters.GUI, 'LaserTrials') && TaskParameters.GUI.LaserTrials == 1
+        ExperimentalTreatment = strcat(ExperimentalTreatment, " & optogenetics");
+    end
+
     hubby_info.experimental_treatment = string(ExperimentalTreatment);
-    
+
     reward_total = CalculateCumulativeReward();
     reward_string = strcat(num2str(reward_total), "uL");
     hubby_info.water_scheduling = string(reward_string);
+
+    hubby_info.weight = str2num(BpodSystem.Data.Custom.SessionMeta.Weight); % non-essential
+    if isempty(hubby_info.weight)
+        hubby_info.weight = nan;
+    end
+
+    hubby_info.reported_by = string(BpodSystem.Data.Custom.SessionMeta.ReportBy);
     
     hubby_info_table = struct2table(hubby_info);
 catch
-    warning('Insufficient experiment info for creating table.')
+    disp('Warning: Insufficient experiment info for creating table.')
     close(conn)
     return
 end
@@ -72,7 +102,7 @@ end
 try
     sqlwrite(conn, tablename, hubby_info_table)
 catch
-    warning('Unsuccessful writing to husbandry_log.')
+    disp('Warning: Unsuccessful writing to husbandry_log.')
     close(conn)
     return
 end

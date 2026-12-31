@@ -12,11 +12,15 @@ Date: October 12, 2022
 %}
 
 global BpodSystem
+global TaskParameters
 
 try
-    conn = ConnectToSQL();
+    if isempty(BpodSystem) || ~isfield(BpodSystem.Data, 'Custom') || BpodSystem.EmulatorMode || isempty(TaskParameters)
+        disp('-> Not an experimental session. No need to save Session data to databsae.')
+        return
+    end
 catch
-    warning('Connection to ott_lab database is not successful. Session info not saved to database!')
+    disp('Error: Logic check. No Session data will be saved.')
     return
 end
 
@@ -27,28 +31,36 @@ try
         tablename = "bpod_experiment";
     end
 catch
-    warning('BpodSystem not found. Session info not saved to database!')
+    disp('Warning: BpodSystem not found. Session info not saved to database!')
     return
 end
 
 try
     Info = BpodSystem.Data.Info;
 catch
-    warning('BpodSystem Info not found. Session info not saved to database!')
-    close(conn)
+    disp('Warning: BpodSystem Info not found. Session info not saved to database!')
     return
 end
 
 try
     [filepath, name, ext] = fileparts(BpodSystem.Path.CurrentDataFile);
 catch
-    warning('CurrentDataFile not found. Session info not saved to database!')
-    close(conn)
+    disp('Warning: CurrentDataFile not found. Session info not saved to database!')
     return
 end
 
 try
-    exp_info.experiment_id = string(strcat(name, ext));
+    conn = ConnectToSQL();
+catch
+    disp('Warning: Connection to ott_lab database is not successful. Session info not saved to database!')
+    return
+end
+
+try
+    exp_info.experiment_id = string(name);
+    session_datetime = split(name, '_');
+    session_datetime = string(strcat(session_datetime(3),'_',session_datetime(4)));
+
     session_start = strcat(Info.SessionDate, '-', Info.SessionStartTime_UTC);
     exp_info.session_start_time = datestr(session_start);
     
@@ -61,6 +73,7 @@ try
     end
 
     exp_info.experimenter = string(Info.Experimenter);
+    exp_info.lab = string("AG Torben Ott at Humboldt University Berlin");
     exp_info.session_description = strjoin(Info.SessionDescription, '; ');
     exp_info.rig_computer_id = string(strtrim(Info.Rig));
     exp_info.bpod_version = string(Info.StateMachineVersion);
@@ -75,17 +88,28 @@ try
     last_trial_end = BpodSystem.Data.TrialEndTimestamp(end);
     session_len = last_trial_end - first_trial_start;
     exp_info.session_length = string(session_len); % (s)
-    exp_info.raw_data_file_path = strcat('\\ottlabfs.bccn-berlin.pri\ottlab\data\', num2str(exp_info.rat_id),...
-                                  '\bpod_session\', Info.SessionDate, '_', Info.SessionStartTime_UTC);
-    
-    trial_path = string(strcat(name, "_trial_custom_data_and_params.tsv"));
-    exp_info.preprocessed_trial_data_file_path = trial_path;
+
     metadata_path = string(strcat(name, "_session_metadata.tsv"));
     exp_info.metadata_file_path = metadata_path;
+
+    trial_path = string(strcat(name, "_trial_custom_data_and_params.tsv"));
+    exp_info.preprocessed_trial_data_file_path = trial_path;
+
+    DataFolderPath = OttLabDataServerFolderPath();
+    exp_info.raw_data_file_path = strcat(DataFolderPath, num2str(exp_info.rat_id),...
+                                  '\bpod_session\', session_datetime);
+    
+    
+    
+    exp_info.peripherals_validation = string(BpodSystem.Data.Custom.SessionMeta.BehaviouralValidation) == "true";
+    
+    if ~isempty(BpodSystem.Data.Custom.SessionMeta.BehaviouralRemarks)
+        exp_info.remarks = string(BpodSystem.Data.Custom.SessionMeta.BehaviouralRemarks);
+    end
     
     exp_info_table = struct2table(exp_info);
 catch
-    warning('Insufficient experiment info for creating table.')
+    disp('Warning: Insufficient experiment info for creating table.')
     close(conn)
     return
 end
@@ -93,10 +117,11 @@ end
 try
     sqlwrite(conn, tablename, exp_info_table)
 catch
-    warning('Insuccessful writing on bpod_experiment.')
+    disp('Warning: Unable to write to bpod_experiment table.')
     close(conn)
     return
 end
+
 close(conn)
 disp('-> SessionData written to bpod_experiment table in database.')
 end  % Write_SessionDataInfo_to_ExperimentTable()
